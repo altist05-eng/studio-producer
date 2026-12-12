@@ -5,8 +5,7 @@ from groq import Groq
 st.set_page_config(page_title="Студийный Продюсер", page_icon="🎻")
 st.title("🎻 Студийный Продюсер и Ассистент")
 
-# Рекомендуется сохранять ключ в переменные окружения (Environment Variables) на Streamlit Share
-GROQ_API_KEY =  st.secrets["GROQ_API_KEY"]
+GROQ_API_KEY = st.secrets["GROQ_API_KEY"]
 client = Groq(api_key=GROQ_API_KEY)
 
 FACTS_FILE = "important_facts.txt"
@@ -24,6 +23,26 @@ SYSTEM_PROMPT = """Ты — мой личный творческий продю�
 Если в сообщении я делюсь важным фактом о себе, семье, расписании, привычках, студии или долгосрочных планах, добавь в самый конец своего ответа скрытую строку строго в формате:
 [ЗАПОМНИТЬ: краткий факт]
 Система автоматически сохранит этот факт в твою вечную память, а я эту техническую строку не увижу."""
+
+def get_best_model():
+    try:
+        models = [m.id for m in client.models.list().data]
+        preferred = [
+            "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
+            "qwen/qwen3-32b",
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-20b"
+        ]
+        for p in preferred:
+            if p in models:
+                return p
+        for m in models:
+            if "whisper" not in m and "guard" not in m and "orpheus" not in m:
+                return m
+    except Exception:
+        pass
+    return "openai/gpt-oss-120b"
 
 def load_facts():
     if os.path.exists(FACTS_FILE):
@@ -55,21 +74,25 @@ if prompt := st.chat_input("Напишите задачу, расписание 
     api_messages = [{"role": "system", "content": full_system_prompt}] + st.session_state.messages
 
     with st.chat_message("assistant"):
-        response = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=api_messages,
-            temperature=0.7
-        )
-        reply = response.choices[0].message.content
+        try:
+            active_model = get_best_model()
+            response = client.chat.completions.create(
+                model=active_model,
+                messages=api_messages,
+                temperature=0.7
+            )
+            reply = response.choices[0].message.content
 
-        clean_lines = []
-        for line in reply.split("\n"):
-            if line.strip().startswith("[ЗАПОМНИТЬ:") and line.strip().endswith("]"):
-                fact = line.strip()[11:-1].strip()
-                save_fact(fact)
-            else:
-                clean_lines.append(line)
-        clean_reply = "\n".join(clean_lines).strip()
+            clean_lines = []
+            for line in reply.split("\n"):
+                if line.strip().startswith("[ЗАПОМНИТЬ:") and line.strip().endswith("]"):
+                    fact = line.strip()[11:-1].strip()
+                    save_fact(fact)
+                else:
+                    clean_lines.append(line)
+            clean_reply = "\n".join(clean_lines).strip()
 
-        st.markdown(clean_reply)
-        st.session_state.messages.append({"role": "assistant", "content": clean_reply})
+            st.markdown(clean_reply)
+            st.session_state.messages.append({"role": "assistant", "content": clean_reply})
+        except Exception as e:
+            st.error(f"Детали ошибки от Groq: {e}")
