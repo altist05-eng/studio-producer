@@ -6,7 +6,7 @@ st.set_page_config(page_title="Студийный Продюсер", page_icon="
 st.title("🎻 Студийный Продюсер и Ассистент")
 
 # Рекомендуется сохранять ключ в переменные окружения (Environment Variables) на Streamlit Share
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "ВАШ_API_KEY_ЗДЕСЬ")
+GROQ_API_KEY = = st.secrets["GROQ_API_KEY"]
 client = Groq(api_key=GROQ_API_KEY)
 
 FACTS_FILE = "important_facts.txt"
