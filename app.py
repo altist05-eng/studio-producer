@@ -8,9 +8,6 @@ st.title("🎻 Студийный Продюсер и Ассистент")
 OPENROUTER_API_KEY = st.secrets["OPENROUTER_API_KEY"]
 FACTS_FILE = "important_facts.txt"
 
-# Бесплатная умная модель (можно заменить на любую другую модель с :free на OpenRouter)
-MODEL_NAME = "deepseek/deepseek-r1:free"
-
 SYSTEM_PROMPT = """Ты — мой личный творческий продюсер, опытный звукорежиссер-консультант, ассистент композитора и мудрый друг. Помогаешь распределять нагрузку между домом, работой в театральном оркестре и студийными проектами.
 
 Мой профиль и контекст:
@@ -25,6 +22,21 @@ SYSTEM_PROMPT = """Ты — мой личный творческий продю�
 ДОЛГОВРЕМЕННАЯ ПАМЯТЬ:
 Если в сообщении я делюсь важным фактом о себе, семье, расписании, привычках, студии или планах, добавь в самый конец своего ответа скрытую строку строго в формате:
 [ЗАПОМНИТЬ: краткий факт]"""
+
+def get_free_models():
+    models = ["openrouter/free"]
+    try:
+        res = requests.get("https://openrouter.ai", timeout=5).json()
+        for m in res.get("data", []):
+            mid = m.get("id", "")
+            if mid.endswith(":free") and "guard" not in mid and "vision" not in mid:
+                if "muse" in mid or "qwen" in mid or "deepseek" in mid or "gemma" in mid:
+                    models.insert(1, mid)
+                else:
+                    models.append(mid)
+    except Exception:
+        pass
+    return list(dict.fromkeys(models))
 
 def load_facts():
     if os.path.exists(FACTS_FILE):
@@ -44,7 +56,6 @@ with st.sidebar:
         with open(FACTS_FILE, "w", encoding="utf-8") as f:
             f.write(edited_facts.strip() + ("\n" if edited_facts.strip() else ""))
         st.success("Досье обновлено!")
-    st.caption(f"Модель: {MODEL_NAME}")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -66,33 +77,44 @@ if prompt := st.chat_input("Напишите задачу, расписание 
     api_messages = [{"role": "system", "content": full_system_prompt}] + st.session_state.messages
 
     with st.chat_message("assistant"):
-        try:
-            api_url = "https://" + "openrouter.ai/api/v1/chat/completions"
-            res = requests.post(
-                api_url,
-                headers={
-                    "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": MODEL_NAME,
-                    "messages": api_messages,
-                    "temperature": 0.5
-                }
-            )
-            data = res.json()
-            if "error" in data:
-                st.error(f"Ошибка OpenRouter: {data['error']}")
-            else:
-                reply = data["choices"][0]["message"]["content"]
-                clean_lines = []
-                for line in reply.split("\n"):
-                    if line.strip().startswith("[ЗАПОМНИТЬ:") and line.strip().endswith("]"):
-                        save_fact(line.strip()[11:-1].strip())
-                    else:
-                        clean_lines.append(line)
-                clean_reply = "\n".join(clean_lines).strip()
-                st.markdown(clean_reply)
-                st.session_state.messages.append({"role": "assistant", "content": clean_reply})
-        except Exception as e:
-            st.error(f"Ошибка соединения: {e}")
+        api_url = "https://" + "openrouter.ai/api/v1/chat/completions"
+        free_models = get_free_models()
+        reply = None
+        last_error = ""
+
+        for model_id in free_models[:5]:
+            try:
+                res = requests.post(
+                    api_url,
+                    headers={
+                        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": model_id,
+                        "messages": api_messages,
+                        "temperature": 0.5
+                    },
+                    timeout=30
+                )
+                data = res.json()
+                if "choices" in data and data["choices"]:
+                    reply = data["choices"][0]["message"]["content"]
+                    break
+                else:
+                    last_error = str(data.get("error", data))
+            except Exception as e:
+                last_error = str(e)
+
+        if reply:
+            clean_lines = []
+            for line in reply.split("\n"):
+                if line.strip().startswith("[ЗАПОМНИТЬ:") and line.strip().endswith("]"):
+                    save_fact(line.strip()[11:-1].strip())
+                else:
+                    clean_lines.append(line)
+            clean_reply = "\n".join(clean_lines).strip()
+            st.markdown(clean_reply)
+            st.session_state.messages.append({"role": "assistant", "content": clean_reply})
+        else:
+            st.error(f"Не удалось получить ответ от моделей OpenRouter: {last_error}")
